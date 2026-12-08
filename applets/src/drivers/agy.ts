@@ -14,23 +14,57 @@
 //         > Yes, I trust this folder
 //           No, exit
 //
-//   * an input box between two rules, and below it a footer whose left side says what Esc does:
-//     "esc to cancel" while a turn runs, "? for shortcuts" when idle (blank while text is typed):
+//   * an input box between two rules; below it, while subagents run, one row per subagent and a
+//     rule; and last a footer whose left side says what Esc does and whose right side counts the
+//     running subagents:
 //
 //         ⣾  Running command... 8s
 //         ────────────────────────────
 //         >
 //         ────────────────────────────
-//         esc to cancel                       auto · <model> · high
+//           ● Agent(self: Reader) · <model>  Sleep 20 seconds · 5s
+//         ────────────────────────────
+//         esc to cancel                 auto · <model> · high · 1 subagent(s)
 //
-// The footer carries no token count; the spinner line carries elapsed time only while a command
-// runs ("Thinking..." has none).
+// A turn of the agent itself shows both the braille spinner row above the box and "esc to cancel"
+// in the footer. Neither alone is a turn: the footer also says "esc to cancel" while the slash-command
+// menu is open under the box, and a spinner glyph can sit in ordinary output. Subagents run on after
+// the agent's own turn has ended — the footer then reads "? for shortcuts" — so a running subagent
+// counts as busy on its own, as Claude Code's subagent rows do.
+//
+// The footer carries no token count; the spinner row carries elapsed time only for some activities
+// ("Running command... 8s", "Compacting conversation… (2s · esc to cancel)"; "Thinking..." has none).
+//
+// agy draws inline rather than on the alternate screen and asks for no mouse, so a viewer scrolling
+// back scrolls tmux's history; the engine's keep-at-bottom keystrokes bring the pane back, because
+// the connector leaves copy-mode before anything the driver writes (agy itself ignores PgDn).
+//
+// Extra variable: subagents — how many subagents are running. Extra command: compact — agy's
+// /compact.
 
-import { tail as tailOf, defineDriver, Observation } from '../engine/driver'
+import { tail as tailOf, defineDriver, ENTER, host, Observation } from '../engine/driver'
+
+const SPINNER_ROW = /(^|\n)[⠁-⣿]\s/
+
+function observe(screen: string): Observation & { subagents: number } {
+  const tailStr = tailOf(screen, 32)
+  if (/Pane is dead \(status/.test(tailStr)) return { kind: 'dead', subagents: 0 }
+  const lines = tailStr.split('\n')
+  const footer = lines[lines.length - 1] ?? ''
+  const sub = footer.match(/·\s*(\d+)\s+subagent\(s\)/)
+  const subagents = sub ? parseInt(sub[1], 10) : 0
+  const ownTurn = /^esc to cancel\b/.test(footer) && SPINNER_ROW.test(tailStr)
+  // The input box — a rule followed by a line opening with ">" — is up for as long as the TUI is.
+  const hasUI = /─{10,}\n>/.test(tailStr)
+  return { kind: 'open', working: ownTurn || subagents > 0, hasUI, subagents }
+}
 
 defineDriver({
   name: 'agy',
-  version: 1,
+  version: 2,
+  // A dozen subagents put a dozen rows under the input box; the spinner row above it must still be
+  // in the tail.
+  tailLines: 32,
 
   gates: [
     {
@@ -42,25 +76,27 @@ defineDriver({
     },
   ],
 
-  observe: (screen): Observation => {
-    const tailStr = tailOf(screen, 16)
-    if (/Pane is dead \(status/.test(tailStr)) return { kind: 'dead' }
-    // The footer says "esc to cancel" for exactly as long as a turn runs — the model thinking and
-    // every tool it calls — and nothing else on the footer line says it.
-    const working = /(^|\n)esc to cancel\b/.test(tailStr)
-    // The input box — a rule followed by a line opening with ">" — is up for as long as the TUI is.
-    const hasUI = /─{10,}\n>/.test(tailStr)
-    return { kind: 'open', working, hasUI }
+  observe,
+
+  vars: { subagents: 0 },
+
+  report: (_ctx, vars, o) => {
+    vars.subagents.set(o.kind === 'open' ? ((o as any).subagents ?? 0) : 0)
   },
 
-  // "⣾  Running command... 8s": a braille spinner, an activity, and, for a running command, how
-  // long it has run. "Thinking..." carries no time, so it reports nothing rather than a guess.
+  // The elapsed time follows the activity's "..." or "…", bare or in parentheses.
   progress: (ctx) => {
-    const m = ctx.tail.match(/[⠁-⣿]\s+[^\n]*?\.\.\.\s*((?:\d+h\s*)?(?:\d+m\s*)?\d+s)\b/)
+    const row = ctx.tail.split('\n').find((l) => /^[⠁-⣿]\s/.test(l))
+    const m = row?.match(/(?:\.\.\.|…)\s*\(?((?:\d+h\s*)?(?:\d+m\s*)?\d+s)\b/)
     return m ? { elapsed: m[1].replace(/\s+/g, '') } : null
   },
 
-  // agy runs with every tool approved, so no choice dialog appears between turns, and nothing
-  // scrolls it off the bottom that the engine needs to undo.
-  keepAtBottom: false,
+  commands: {
+    // Two writes, not one: the command text and its submit, the same way a person sends it.
+    compact: () => {
+      host.term.write('/compact')
+      host.term.write(ENTER)
+      return true
+    },
+  },
 })
