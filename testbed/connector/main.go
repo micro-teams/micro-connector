@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/micro-teams/micro-connector/cli/auth"
 	"github.com/micro-teams/micro-connector/cli/brand"
@@ -60,8 +61,11 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	conn := ws.New("ws"+strings.TrimPrefix(*base, "http")+"/link", token, *base)
-	mgr := screen.NewManager(ctx, conn, tm)
+	var mgr *screen.Manager
+	// A viewer lasts as long as the link it was subscribed on (docs/protocol.md).
+	conn := ws.NewWithOptions("ws"+strings.TrimPrefix(*base, "http")+"/link", token, *base,
+		ws.Options{Report: func(string, time.Duration, error) { mgr.ForgetViewers() }})
+	mgr = screen.NewManager(ctx, conn, tm)
 	mgr.OnScreensChanged = func(live int) { fmt.Println("screens:", live) }
 
 	// This connector's tmux server is the test run's own (under its HOME), so it goes with it.

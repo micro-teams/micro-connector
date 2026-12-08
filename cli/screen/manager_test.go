@@ -137,6 +137,24 @@ func TestViewersShareTheSmallestSize(t *testing.T) {
 	eventually(t, "a resize to reach the window", func() bool { return f.window("s1") == "60x20" })
 }
 
+func TestALostLinkTakesItsViewers(t *testing.T) {
+	f := setup(t)
+	f.open("s1", "sleep", "60")
+	f.m.Dispatch(protocol.Msg{T: "screen.subscribe", Sid: "s1", Viewer: "phone", Cols: 40, Rows: 20})
+	eventually(t, "the phone to size the window", func() bool { return f.window("s1") == "40x20" })
+	// The link ends; the next one subscribes only the viewer the control plane still has.
+	f.m.ForgetViewers()
+	f.m.Dispatch(protocol.Msg{T: "screen.subscribe", Sid: "s1", Viewer: "desk", Cols: 120, Rows: 40})
+	eventually(t, "the window to follow the remaining viewer", func() bool { return f.window("s1") == "120x40" })
+	s := f.m.screen("s1")
+	s.mu.Lock()
+	_, ghost := s.viewers["phone"]
+	s.mu.Unlock()
+	if ghost {
+		t.Fatal("the viewer of the lost link is still subscribed")
+	}
+}
+
 func TestTheLeaseKeepsOneTypistAtATime(t *testing.T) {
 	f := setup(t)
 	out := t.TempDir() + "/heard"

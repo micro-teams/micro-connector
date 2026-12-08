@@ -64,7 +64,7 @@ A screen is a program in a terminal on the machine, identified by a control-plan
 | `var.set` | `sid`, `name`, `value` | Set a variable the applet observes. |
 | `rpc.call` | `sid`, `id`, `name`, `args` | Call a function the applet exposed. Answered with `rpc.result`. |
 | `rpc.result` | `sid`, `id`, `value`, `error` | Answer a call the applet made. **Every call must be answered**, or the applet waits forever. |
-| `screen.subscribe` | `sid`, `viewer`, `cols`, `rows` | Attach a viewer whose view has room for `cols` x `rows`. It gets its own tmux client: `screen.size`, then `screen.data` with a complete paint. |
+| `screen.subscribe` | `sid`, `viewer`, `cols`, `rows` | Attach a viewer whose view has room for `cols` x `rows`. It gets its own tmux client: `screen.size`, then `screen.data` with a complete paint. A viewer lasts as long as the connection it was subscribed on: when the connection drops, the machine unsubscribes every viewer, and the control plane subscribes again, on the next connection, those it still has. |
 | `screen.resize` | `sid`, `viewer`, `cols`, `rows` | The room a viewer has changed. |
 | `screen.unsubscribe` | `sid`, `viewer` | Detach the viewer. The program is untouched. |
 | `screen.input` | `sid`, `viewer`, `data`, `op` | Base64 input from a viewer: keys, pastes, and mouse sequences (the wheel scrolls). Subject to the input lease, except with `op` `reply`: the viewer terminal's answers to tmux's queries (device attributes, cursor position), which tmux consumes. The lease coordinates people who trust each other; it is not access control. |
