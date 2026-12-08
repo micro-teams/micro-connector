@@ -6,8 +6,8 @@ WebSocket; nothing dials in. Each program runs in tmux on the machine, so it sur
 restarting, updating or crashing, and an **applet** (JavaScript the control plane supplies) drives it:
 answering its dialogs, typing messages into it, and reporting what state it is in.
 
-It is built for coding agents (Claude Code, Codex, pi and ACP agents are supported out of the box),
-but nothing in it is specific to them or to any one product.
+It is built for coding agents (Claude Code, Codex, pi, Antigravity CLI and ACP agents are
+supported out of the box), but nothing in it is specific to them or to any one product.
 
 ```mermaid
 flowchart LR
