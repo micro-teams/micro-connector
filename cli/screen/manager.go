@@ -9,6 +9,12 @@
 // that screen's own queue, so a slow tmux call delays only its own screen, never the link or the
 // other screens.
 //
+// Viewers belong to the link they were subscribed on. The control plane keeps no viewer across a
+// link it lost: it subscribes again, on the next link, every viewer it still has, and forgets the
+// rest (a viewer that left while the link was down, or every viewer of a control plane that
+// restarted). So when a link ends its viewers go with it; a viewer kept would hold the window at its
+// size for nobody.
+//
 // Screens outlive this process. Detach, what a connector does when it stops or replaces itself,
 // leaves every tmux session running; the next process re-adopts them when the control plane sends
 // session.create with adopt. Only session.close ends a program.
@@ -16,6 +22,7 @@
 //	NewManager(ctx, conn protocol.Transport, tm *terminal.Manager) *Manager
 //	(*Manager).Dispatch(msg protocol.Msg)  handles one inbound message; pass it to conn.Run.
 //	(*Manager).Detach()                    stops driving and watching every screen, keeping them.
+//	(*Manager).ForgetViewers()             unsubscribes every viewer; call it when the link is lost.
 //	(*Manager).OnScreensChanged func(live int)  told how many sessions tmux has, after each change.
 //	(*Manager).OnUpdateRequested func()         called when the control plane sends `update`.
 //
@@ -23,7 +30,7 @@
 //
 //	mgr := screen.NewManager(ctx, conn, tm)
 //	defer mgr.Detach()
-//	conn.Run(ctx, mgr.Dispatch)
+//	conn.Run(ctx, mgr.Dispatch) // with ws.Options.Report calling mgr.ForgetViewers when a link ends
 package screen
 
 import (
@@ -284,6 +291,35 @@ func (m *Manager) Detach() {
 	m.mu.Unlock()
 	for _, s := range all {
 		m.remove(s)
+	}
+}
+
+// ForgetViewers unsubscribes every viewer of every screen. Each screen does it on its own queue, so
+// it comes after whatever the lost link sent and before whatever the next link sends, as long as it
+// is called from the goroutine that dispatches (between two links of conn.Run).
+func (m *Manager) ForgetViewers() {
+	m.mu.Lock()
+	sids := make([]string, 0, len(m.screens))
+	for sid := range m.screens {
+		sids = append(sids, sid)
+	}
+	m.mu.Unlock()
+	for _, sid := range sids {
+		m.queue(sid).do(func() {
+			s := m.screen(sid)
+			if s == nil {
+				return
+			}
+			s.mu.Lock()
+			ids := make([]string, 0, len(s.viewers))
+			for id := range s.viewers {
+				ids = append(ids, id)
+			}
+			s.mu.Unlock()
+			for _, id := range ids {
+				m.unsubscribe(s, id)
+			}
+		})
 	}
 }
 
